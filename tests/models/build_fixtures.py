@@ -21,8 +21,13 @@ when there is no result). The .hfstol, wordlist and .expected.tsv are committed
 so `cargo test` verifies the Rust applier against checked-in reference output
 with no HFST install required. Rerun this only to rebuild the fixtures (needs
 the in-tree HFST tools).
+
+hfst-lexc records the absolute path of the lexc file in the HFST header's
+`name` property. `scrub_name` cuts it down to the file name, so the committed
+fixtures carry no local path; the transducer bytes are left as they are.
 """
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -79,6 +84,20 @@ def expected_rows(hfstol: Path, words: list[str]) -> list[str]:
     return rows
 
 
+def scrub_name(hfstol: Path) -> None:
+    """Strip directories from the `name` property of an HFST-wrapped file."""
+    b = hfstol.read_bytes()
+    size = int.from_bytes(b[5:7], "little")
+    if b[:5] != b"HFST\0" or b[7] != 0 or b[7 + size] != 0:
+        raise SystemExit(f"{hfstol}: not an HFST-wrapped file")
+    fields = b[8:8 + size].split(b"\0")[:-1]  # the block ends in \0
+    for i in range(0, len(fields) - 1, 2):
+        if fields[i] == b"name":
+            fields[i + 1] = re.sub(rb"[^()]*[\\/]", b"", fields[i + 1])
+    block = b"".join(f + b"\0" for f in fields)
+    hfstol.write_bytes(b[:5] + len(block).to_bytes(2, "little") + b"\0" + block + b[8 + size:])
+
+
 def write_expected(stem: str, rows: list[str]) -> None:
     (HERE / f"{stem}.expected.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
 
@@ -95,6 +114,8 @@ def build(name: str) -> None:
     run([str(INVERT), "-i", str(hfst), "-o", str(inv)])
     run([str(FST2FST), "-O", "-i", str(inv), "-o", str(hfstol)])  # analyzer
     run([str(FST2FST), "-O", "-i", str(hfst), "-o", str(gen_hfstol)])  # generator
+    scrub_name(hfstol)
+    scrub_name(gen_hfstol)
     hfst.unlink(missing_ok=True)
     inv.unlink(missing_ok=True)
 
