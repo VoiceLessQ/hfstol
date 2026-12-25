@@ -26,6 +26,11 @@ Working analyzer and generator:
   It is checked against the reference too, on committed toy generator fixtures
   (including flag gating in the generation direction) and the real Greenlandic
   generator.
+- Input-free cycles (epsilon or flag loops that consume nothing) end. A path
+  that comes back to a state at the same input position, in the same flag
+  state, stops there. The real Greenlandic analyzer has two such loops in its
+  URL lexicon; on input like `www.knr.gl/` the reference prints `#` without end,
+  and this crate used to overflow its stack.
 - The crate is `no_std` + `alloc` and builds for `wasm32-unknown-unknown` (see
   below).
 
@@ -60,15 +65,17 @@ release build, warm file cache, wall time including the transducer load):
 
 | Run | `hfst-optimized-lookup` | hfstol |
 |---|---|---|
-| Analysis, the 20,000 most frequent words (3 to 4 runs) | 2.5 to 2.7 s | 3.6 to 3.8 s |
-| Generation, 20,000 analyses of those words (1 to 2 runs) | 96 s | 65 s |
-| Peak memory, either direction | 91 MB | 33 MB |
+| Analysis, the 20,000 most frequent words (3 runs) | 2.5 s | 3.8 to 3.9 s |
+| Generation, 20,000 analyses of those words (1 run) | 87 s | 64 s |
+| Peak memory, either direction | 91 to 93 MB | 39 MB |
 
-So analysis took about 40% longer here and generation about a third less time,
-while memory stayed near a third of the reference's in both. An earlier
-15,000-word analysis run on another machine had this crate ahead, around 7
-seconds against 11. The balance shifts with the transducer, the direction and
-the machine, so measure your own workload before relying on either number.
+So analysis took about 55% longer here and generation about a quarter less
+time, at well under half the reference's memory. About 0.3 s of that analysis
+time goes to watching the analyzer's input-free cycles; a transducer without
+them, such as the generator, skips the check. An earlier 15,000-word analysis
+run on another machine had this crate ahead, around 7 seconds against 11. The
+balance shifts with the transducer, the direction and the machine, so measure
+your own workload before relying on either number.
 
 ## Try the loader
 
@@ -149,19 +156,27 @@ toy_flags (analyze)       toy_flags_gen (generate)
 ```
 
 `cargo test` runs these as a real, output-for-output check against the above
-(plus `bare_ol_header`, which loads a wrapperless copy of a fixture, and
-`toy_weighted`):
+(plus `bare_ol_header`, which loads a wrapperless copy of a fixture,
+`toy_weighted`, and three Greenlandic runs that self-skip without the real
+transducers):
 
 ```
-running 8 tests
+running 9 tests
 ...
-test result: ok. 8 passed; 0 failed; 0 ignored
+test result: ok. 9 passed; 0 failed; 0 ignored
 ```
 
 `tests/malformed.rs` adds four more. Three broken files (more input symbols
 than symbols, an output symbol out of range, tables longer than the file) must
 fail to load with a format error instead of panicking; a well-formed control
 built the same way must load.
+
+`tests/cycles.rs` builds two transducers with input-free cycles in memory: a
+final state whose epsilon loop emits output, and a loop where a flag edit
+decides whether a second lap may go on. The reference has no usable output
+here (it prints without end or crashes), so the tests state the expected
+analyses directly. Against the real analyzer, `greenlandic_url_cycles_terminate`
+checks that `www.knr.gl/` and two other URL-like inputs get a finite list.
 
 ## License
 
