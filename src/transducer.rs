@@ -12,6 +12,7 @@
 //! symbols of every path that reaches a final state.
 
 use alloc::collections::BTreeMap;
+use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::cmp::Reverse;
@@ -20,7 +21,7 @@ use core::cmp::Reverse;
 use std::path::Path;
 
 use crate::alphabet::{Alphabet, FlagDiacriticOperation, FlagOp, EPSILON};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::header::{Cursor, Header};
 
 /// Sentinel input symbol meaning "no symbol" / empty index slot.
@@ -83,6 +84,17 @@ impl Transducer {
         let header = Header::parse(&mut c)?;
         let alphabet = Alphabet::parse(&mut c, header.number_of_symbols)?;
 
+        // Check the claimed table sizes against the file before allocating for them.
+        let transition_bytes: u64 = if header.weighted { 12 } else { 8 };
+        let needed = u64::from(header.size_of_index_table) * 6
+            + u64::from(header.size_of_target_table) * transition_bytes;
+        if needed > c.remaining().len() as u64 {
+            return Err(Error::Format(format!(
+                "tables need {needed} bytes but only {} remain in the file",
+                c.remaining().len()
+            )));
+        }
+
         let mut index_table = Vec::with_capacity(header.size_of_index_table as usize);
         for _ in 0..header.size_of_index_table {
             let input = c.u16()?;
@@ -91,11 +103,18 @@ impl Transducer {
         }
 
         let mut transition_table = Vec::with_capacity(header.size_of_target_table as usize);
-        for _ in 0..header.size_of_target_table {
+        for n in 0..header.size_of_target_table {
             let input = c.u16()?;
             let output = c.u16()?;
             let target = c.u32()?;
             let weight = if header.weighted { c.f32()? } else { 0.0 };
+            // Lookup prints the output of every real transition, so it must name a symbol.
+            if input != NO_SYMBOL && output >= header.number_of_symbols {
+                return Err(Error::Format(format!(
+                    "transition {n} has output symbol {output}, but there are only {} symbols",
+                    header.number_of_symbols
+                )));
+            }
             transition_table.push(TransitionEntry {
                 input,
                 output,
@@ -135,7 +154,9 @@ impl Transducer {
     /// index and transition tables are walked depth-first. Epsilon and flag
     /// transitions consume no input; flag diacritics gate the path and are
     /// erased from the output. Every path that reaches a final state at the end
-    /// of the input yields one [`Analysis`].
+    /// of the input yields one [`Analysis`]. For a weighted transducer the
+    /// results come lowest weight first, ties in traversal order, which is the
+    /// order `hfst-optimized-lookup` prints them in.
     pub fn lookup(&self, input: &str) -> Result<Vec<Analysis>> {
         Ok(self.walk(input, &[]).0)
     }
@@ -189,6 +210,10 @@ impl Transducer {
             banned_outputs,
         };
         walk.step(0, 0, 0.0);
+        if self.header.weighted {
+            // Best first, as the reference prints; the stable sort keeps traversal order for ties.
+            walk.results.sort_by(|a, b| a.weight.total_cmp(&b.weight));
+        }
         // Token index -> byte offset: sum the surface text of consumed tokens.
         let frontier = tokens[..walk.max_final_pos.min(tokens.len())]
             .iter()

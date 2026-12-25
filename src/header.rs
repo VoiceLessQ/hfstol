@@ -101,6 +101,11 @@ impl Header {
 
         let number_of_input_symbols = c.u16()?;
         let number_of_symbols = c.u16()?;
+        if number_of_input_symbols > number_of_symbols {
+            return Err(Error::Format(format!(
+                "{number_of_input_symbols} input symbols but only {number_of_symbols} symbols in all"
+            )));
+        }
         let size_of_index_table = c.u32()?;
         let size_of_target_table = c.u32()?;
         let number_of_states = c.u32()?;

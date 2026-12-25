@@ -105,6 +105,41 @@ fn toy_flags_gen() {
     toy("toy_flags_gen");
 }
 
+/// Weighted lookup, checked in order and with weights: the reference prints
+/// lowest weight first, ties in traversal order. The fixture is hand-assembled
+/// by `build_weighted.py` to cover both final-weight encodings.
+#[test]
+fn toy_weighted() {
+    let dir = manifest().join("tests/models");
+    let (path, tsv) = (dir.join("toy_weighted.hfstol"), dir.join("toy_weighted.expected.tsv"));
+    if !path.exists() || !tsv.exists() {
+        eprintln!("skip toy_weighted: fixture not present");
+        return;
+    }
+    let t = Transducer::from_path(&path).expect("load toy_weighted");
+    assert!(t.header.weighted, "toy_weighted must load as weighted");
+
+    // `input<TAB>output<TAB>weight` rows in reference order; `input<TAB>+?` = none.
+    let mut expected: BTreeMap<String, Vec<(String, f32)>> = BTreeMap::new();
+    for line in std::fs::read_to_string(&tsv).expect("read expected").lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let entry = expected.entry(f[0].to_string()).or_default();
+        if f.get(1) != Some(&"+?") {
+            entry.push((f[1].to_string(), f[2].parse().expect("weight")));
+        }
+    }
+    assert!(!expected.is_empty(), "toy_weighted.expected.tsv is empty");
+    for (inp, exp) in &expected {
+        let got: Vec<(String, f32)> = t
+            .lookup(inp)
+            .expect("lookup")
+            .into_iter()
+            .map(|a| (a.output, a.weight))
+            .collect();
+        assert_eq!(&got, exp, "toy_weighted: {inp:?} disagrees with the reference");
+    }
+}
+
 /// A bare optimized-lookup file (no `HFST` wrapper) must load and apply
 /// identically to the wrapped one. We strip the wrapper from a committed toy
 /// fixture in memory rather than ship a second binary; the weighted flag then

@@ -95,6 +95,11 @@ Two layers, both compared against the reference `hfst-optimized-lookup`:
   generators (the same lexc, not inverted). `cargo test` verifies the applier
   against them with no HFST install and no download. Rebuild them with
   `tests/models/build_fixtures.py`.
+- A weighted fixture, `toy_weighted`. The lexc fixtures carry no weights, so
+  `tests/models/build_weighted.py` assembles this one byte by byte, with both
+  final-weight encodings and a tie. Its expected output keeps the reference's
+  order and weights (`-w`), and the test compares both: weighted results come
+  lowest weight first, ties in traversal order.
 - A local large run. `oracle/gen_oracle.py` runs the reference binary over a
   wordlist against the real Greenlandic analyzer to produce `oracle/cases.tsv`,
   then feeds the resulting analyses back through the generator into
@@ -132,13 +137,19 @@ toy_flags (analyze)       toy_flags_gen (generate)
 ```
 
 `cargo test` runs these as a real, output-for-output check against the above
-(plus `bare_ol_header`, which loads a wrapperless copy of a fixture):
+(plus `bare_ol_header`, which loads a wrapperless copy of a fixture, and
+`toy_weighted`):
 
 ```
-running 7 tests
+running 8 tests
 ...
-test result: ok. 7 passed; 0 failed; 0 ignored
+test result: ok. 8 passed; 0 failed; 0 ignored
 ```
+
+`tests/malformed.rs` adds four more. Three broken files (more input symbols
+than symbols, an output symbol out of range, tables longer than the file) must
+fail to load with a format error instead of panicking; a well-formed control
+built the same way must load.
 
 ## License
 
