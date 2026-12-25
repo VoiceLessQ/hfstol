@@ -29,7 +29,7 @@ pub(crate) const NO_SYMBOL: u16 = u16::MAX;
 /// Sentinel target meaning "no transition".
 pub(crate) const NO_TARGET: u32 = u32::MAX;
 /// Targets at or above this offset address the transition table; below it they
-/// address the index table. (`hfst-optimized-lookup`'s `TRANSITION_TARGET_TABLE_START`.)
+/// address the index table.
 pub(crate) const TARGET_TABLE_START: u32 = 1 << 31;
 
 /// One entry of the transition index table.

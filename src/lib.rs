@@ -6,9 +6,11 @@
 //! author's other library ports.
 //!
 //! This is **not** a binding to `libhfst`. The format reader and the lookup
-//! traversal are reimplemented in Rust from the documented runtime format
-//! (Silfverberg & Lindén, 2009) and the standalone, self-contained reference
-//! program `hfst-optimized-lookup.cc`.
+//! traversal are a clean-room reimplementation in Rust, written from the
+//! documented runtime format (Silfverberg & Lindén, 2009) and the bytes of real
+//! transducers, not translated from the reference's GPLv3 source. The reference
+//! `hfst-optimized-lookup` binary serves only as the test oracle this crate's
+//! output is checked against.
 //!
 //! # Status
 //! Working analyzer **and** generator. The header (HFST3-wrapped or bare) and

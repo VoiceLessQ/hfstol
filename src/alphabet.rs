@@ -72,7 +72,7 @@ pub(crate) const EPSILON: u16 = 0;
 /// The transducer's symbol table.
 #[derive(Debug, Clone)]
 pub struct Alphabet {
-    /// Symbol strings, indexed by `SymbolNumber`.
+    /// Symbol strings, indexed by symbol number.
     pub symbols: Vec<String>,
     /// Parallel to `symbols`: the flag-diacritic operation for each symbol that
     /// is one, else `None`.

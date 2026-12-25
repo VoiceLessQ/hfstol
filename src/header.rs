@@ -1,7 +1,7 @@
 //! Parsing of the transducer file header.
 //!
-//! Two parts, decoded from real Giella transducers and the reference
-//! `hfst-optimized-lookup.cc`:
+//! Two parts, decoded from the documented format and the bytes of real Giella
+//! transducers:
 //!
 //! 1. The outer **HFST3 wrapper** (present on files produced by modern `hfst`):
 //!    `"HFST"\0` + `u16` property-block length + `\0` + a block of
