@@ -72,6 +72,28 @@ fn banned_output_prunes_analyses_and_frontier() {
     assert_eq!(frontier(&t, "cats", &[]).1, "cats");
 }
 
+/// HFST alphabets carry `@_UNKNOWN_SYMBOL_@`, so a character outside the
+/// alphabet becomes an unknown token that no transition takes.
+#[test]
+fn unknown_character_stops_at_the_prefix_before_it() {
+    let t = load("toy_nouns");
+    for (w, want) in [("catz", "cat"), ("catsz", "cats"), ("cat€", "cat"), ("zcat", ""), ("fish", "")] {
+        assert_eq!(frontier(&t, w, &[]), (vec![], want), "{w:?}");
+    }
+}
+
+/// The hand-built `toy_weighted` has no unknown or identity symbol, so `b` and
+/// `€` cannot be tokenised at all: the word gets no analyses, but the prefix
+/// before them still counts.
+#[test]
+fn untokenisable_character_ends_the_walk() {
+    let t = load("toy_weighted");
+    for (w, want) in [("ab", "a"), ("a€", "a"), ("ba", "")] {
+        assert_eq!(frontier(&t, w, &[]), (vec![], want), "{w:?}");
+        assert!(t.lookup(w).unwrap().is_empty(), "lookup({w:?}) should be empty");
+    }
+}
+
 /// Multichar symbols like `+Sg` are one token but several bytes.
 #[test]
 fn offsets_count_bytes_of_multichar_symbols() {

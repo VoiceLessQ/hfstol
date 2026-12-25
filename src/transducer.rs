@@ -169,7 +169,9 @@ impl Transducer {
     /// underline the tail instead of the whole word. ("Longest prefix with
     /// live states" was tried first and is useless for polysynthetic
     /// languages: nearly every prefix has live continuations, so it always
-    /// reaches the end of the word.)
+    /// reaches the end of the word.) A character the transducer cannot
+    /// tokenise leaves the word without analyses, but the frontier still
+    /// reports the longest complete prefix before it.
     ///
     /// `banned_outputs` prunes every path that would emit one of the given
     /// output symbols. Ban the error-tolerant tags of descriptive analyzers
@@ -196,10 +198,7 @@ impl Transducer {
     }
 
     fn walk(&self, input: &str, banned_outputs: &[u16]) -> (Vec<Analysis>, usize) {
-        let tokens = match self.tokenize(input) {
-            Some(t) => t,
-            None => return (Vec::new(), 0), // a character with no in-alphabet symbol
-        };
+        let (tokens, complete) = self.tokenize(input);
         let mut walk = Lookup {
             t: self,
             input: &tokens,
@@ -210,6 +209,10 @@ impl Transducer {
             banned_outputs,
         };
         walk.step(0, 0, 0.0);
+        if !complete {
+            // Only a prefix was walked: its analyses are not the word's, but its frontier is.
+            walk.results.clear();
+        }
         if self.header.weighted {
             // Best first, as the reference prints; the stable sort keeps traversal order for ties.
             walk.results.sort_by(|a, b| a.weight.total_cmp(&b.weight));
@@ -225,10 +228,11 @@ impl Transducer {
         (walk.results, frontier)
     }
 
-    /// Split `input` into transducer symbols. Returns `None` if a character
-    /// matches no input symbol and the alphabet has no `@_UNKNOWN_SYMBOL_@` to
-    /// stand in for it (the word is then unanalysable).
-    fn tokenize(&self, input: &str) -> Option<Vec<Token>> {
+    /// Split `input` into transducer symbols. Stops at a character that matches
+    /// no input symbol when the alphabet has no `@_UNKNOWN_SYMBOL_@` or
+    /// `@_IDENTITY_SYMBOL_@` to stand in for it; the flag is then `false` (the
+    /// word is unanalysable) and the tokens cover the part before it.
+    fn tokenize(&self, input: &str) -> (Vec<Token>, bool) {
         // `tokenizer_order` holds the matchable input symbols, longest string
         // first, precomputed at load (see `from_bytes`).
         let mut tokens = Vec::new();
@@ -243,15 +247,14 @@ impl Transducer {
                 }
             }
             // No literal matched: consume one character as unknown/identity.
+            let Some(sym) = self.alphabet.unknown.or(self.alphabet.identity) else {
+                return (tokens, false);
+            };
             let ch = rest.chars().next().unwrap();
-            let orig = ch.to_string();
+            tokens.push(Token { sym, orig: Some(ch.to_string()) });
             rest = &rest[ch.len_utf8()..];
-            match self.alphabet.unknown.or(self.alphabet.identity) {
-                Some(sym) => tokens.push(Token { sym, orig: Some(orig) }),
-                None => return None,
-            }
         }
-        Some(tokens)
+        (tokens, true)
     }
 }
 
