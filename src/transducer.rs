@@ -215,35 +215,28 @@ impl Transducer {
 
     fn walk(&self, input: &str, banned_outputs: &[u16]) -> (Vec<Analysis>, usize) {
         let (tokens, complete) = self.tokenize(input);
-        let mut walk = Lookup {
-            t: self,
-            input: &tokens,
-            output: Vec::new(),
-            flags: FlagState::default(),
-            results: Vec::new(),
-            max_final_pos: 0,
-            banned_outputs,
-            path: Vec::new(),
-            flag_log: Vec::new(),
+        let (mut results, max_final_pos) = if self.cycle_nodes.is_empty() {
+            Lookup::<false>::run(self, &tokens, banned_outputs)
+        } else {
+            Lookup::<true>::run(self, &tokens, banned_outputs)
         };
-        walk.step(0, 0, 0.0);
         if !complete {
             // Only a prefix was walked: its analyses are not the word's, but its frontier is.
-            walk.results.clear();
+            results.clear();
         }
         if self.header.weighted {
             // Best first, as the reference prints; the stable sort keeps traversal order for ties.
-            walk.results.sort_by(|a, b| a.weight.total_cmp(&b.weight));
+            results.sort_by(|a, b| a.weight.total_cmp(&b.weight));
         }
         // Token index -> byte offset: sum the surface text of consumed tokens.
-        let frontier = tokens[..walk.max_final_pos.min(tokens.len())]
+        let frontier = tokens[..max_final_pos.min(tokens.len())]
             .iter()
             .map(|tok| match &tok.orig {
                 Some(text) => text.len(),
                 None => self.alphabet.symbols[tok.sym as usize].len(),
             })
             .sum();
-        (walk.results, frontier)
+        (results, frontier)
     }
 
     /// Split `input` into transducer symbols. Stops at a character that matches
@@ -494,8 +487,10 @@ impl<'a> FlagState<'a> {
     }
 }
 
-/// Depth-first traversal state for one `lookup` call.
-struct Lookup<'a> {
+/// Depth-first traversal state for one `lookup` call. `CYCLES` says whether the
+/// transducer has input-free cycles to watch for; without them the checks
+/// compile away.
+struct Lookup<'a, const CYCLES: bool> {
     t: &'a Transducer,
     input: &'a [Token],
     /// Output symbols accumulated on the current path (a stack).
@@ -524,11 +519,36 @@ struct Visit {
     flag_mark: usize,
 }
 
-impl Lookup<'_> {
+impl<'a, const CYCLES: bool> Lookup<'a, CYCLES> {
+    /// Walk `input` from the start state: the analyses and `max_final_pos`.
+    fn run(
+        t: &'a Transducer,
+        input: &'a [Token],
+        banned_outputs: &'a [u16],
+    ) -> (Vec<Analysis>, usize) {
+        let mut walk = Lookup::<CYCLES> {
+            t,
+            input,
+            output: Vec::new(),
+            flags: FlagState::default(),
+            results: Vec::new(),
+            max_final_pos: 0,
+            banned_outputs,
+            path: Vec::new(),
+            flag_log: Vec::new(),
+        };
+        walk.step(0, 0, 0.0);
+        (walk.results, walk.max_final_pos)
+    }
+
+    fn on_cycle(&self, node: u32) -> bool {
+        CYCLES && self.t.on_cycle(node)
+    }
+
     /// Visit the state addressed by `node` with the input cursor at `pos`,
     /// unless the current path already stood there in the same flag state.
     fn step(&mut self, node: u32, pos: usize, weight: f32) {
-        if !self.t.on_cycle(node) {
+        if !self.on_cycle(node) {
             return self.visit(node, pos, weight);
         }
         if self.revisits(node, pos) {
@@ -631,7 +651,7 @@ impl Lookup<'_> {
                 if let Some(undo) = self.flags.apply(op) {
                     // Between two visits of a cycle state every edit lands on a cycle state.
                     let logged = match undo {
-                        FlagUndo::Restore(feature, before) if self.t.on_cycle(target) => {
+                        FlagUndo::Restore(feature, before) if self.on_cycle(target) => {
                             self.flag_log.push((feature, before));
                             true
                         }
