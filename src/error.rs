@@ -8,8 +8,6 @@ use core::fmt;
 pub enum Error {
     /// The bytes could not be parsed as an optimized-lookup transducer.
     Format(String),
-    /// A feature is recognised but not yet implemented in this port.
-    Unsupported(&'static str),
     /// Underlying I/O error while reading a transducer file. Only produced by
     /// [`crate::Transducer::from_path`], which needs the `std` feature.
     #[cfg(feature = "std")]
@@ -20,7 +18,6 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Format(m) => write!(f, "format error: {m}"),
-            Error::Unsupported(m) => write!(f, "unsupported: {m}"),
             #[cfg(feature = "std")]
             Error::Io(e) => write!(f, "io error: {e}"),
         }

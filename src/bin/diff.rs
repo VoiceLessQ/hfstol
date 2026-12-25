@@ -46,7 +46,6 @@ fn main() -> ExitCode {
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut out = stdout.lock();
-    let mut warned = false;
     for line in stdin.lock().lines() {
         let word = match line {
             Ok(w) => w,
@@ -70,12 +69,7 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            Err(e) => {
-                if !warned {
-                    eprintln!("lookup not available yet: {e}");
-                    warned = true;
-                }
-            }
+            Err(e) => eprintln!("lookup failed for {word:?}: {e}"),
         }
         // The reference separates each input's block with a blank line.
         let _ = writeln!(out);

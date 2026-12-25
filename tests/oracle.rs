@@ -11,14 +11,13 @@
 //!     `oracle/gen_oracle.py`).
 //!
 //! Lookup is direction-agnostic: a generator is just a transducer whose input
-//! side is the analysis, so the same traversal applies it. Until the traversal
-//! landed, `lookup` returned `Unsupported` and these self-skipped; the skip path
-//! is kept so a fresh checkout stays green if a fixture is ever absent.
+//! side is the analysis, so the same traversal applies it. A test whose fixture
+//! is absent skips, so a fresh checkout stays green.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use hfstol::{Error, Transducer};
+use hfstol::Transducer;
 
 fn manifest() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -41,8 +40,8 @@ fn parse_expected(text: &str) -> BTreeMap<String, BTreeSet<String>> {
     m
 }
 
-/// Compare a transducer's analyses against expected output. Returns silently
-/// (skips) if the traversal is not yet implemented.
+/// Compare a transducer's analyses against expected output. Skips if either
+/// file is absent.
 fn check(transducer: PathBuf, expected_tsv: PathBuf, label: &str) {
     if !transducer.exists() || !expected_tsv.exists() {
         eprintln!("skip {label}: fixture not present");
@@ -55,10 +54,6 @@ fn check(transducer: PathBuf, expected_tsv: PathBuf, label: &str) {
     for (inp, exp) in &expected {
         let got: BTreeSet<String> = match t.lookup(inp) {
             Ok(rs) => rs.into_iter().map(|a| a.output).collect(),
-            Err(Error::Unsupported(_)) => {
-                eprintln!("skip {label}: lookup traversal not implemented yet");
-                return;
-            }
             Err(e) => panic!("{label}: lookup({inp:?}) errored: {e}"),
         };
         if &got != exp {
