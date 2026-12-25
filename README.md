@@ -52,11 +52,23 @@ no hashing crate) in either mode.
 
 The lookup walks the tables directly and keeps the flag-diacritic state in place
 across the depth-first search, undoing each edit on backtrack, so a flag
-transition allocates nothing. On one 15,000-word run against the real Greenlandic
-analyzer (release build, 57,916 analyses), this came out a little faster than the
-native `hfst-optimized-lookup` on the same machine, around 7 seconds against 11.
-Treat that as one data point: it depends on the transducer and the machine, so
-measure your own workload before relying on it.
+transition allocates nothing.
+
+Neither this crate nor the native `hfst-optimized-lookup` is faster across the
+board. With the real Greenlandic transducers on Linux (AMD Ryzen 9 5900X,
+release build, warm file cache, wall time including the transducer load):
+
+| Run | `hfst-optimized-lookup` | hfstol |
+|---|---|---|
+| Analysis, the 20,000 most frequent words (3 to 4 runs) | 2.5 to 2.7 s | 3.6 to 3.8 s |
+| Generation, 20,000 analyses of those words (1 to 2 runs) | 96 s | 65 s |
+| Peak memory, either direction | 91 MB | 33 MB |
+
+So analysis took about 40% longer here and generation about a third less time,
+while memory stayed near a third of the reference's in both. An earlier
+15,000-word analysis run on another machine had this crate ahead, around 7
+seconds against 11. The balance shifts with the transducer, the direction and
+the machine, so measure your own workload before relying on either number.
 
 ## Try the loader
 
