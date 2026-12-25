@@ -68,6 +68,9 @@ pub struct Transducer {
     /// first so multichar symbols win. Precomputed at load so `lookup` does not
     /// rebuild and re-sort the list on every call.
     tokenizer_order: Vec<u16>,
+    /// States on a cycle of input-free transitions, sorted. `lookup` tracks its
+    /// path only through these, to cut such cycles short.
+    cycle_nodes: Vec<u32>,
 }
 
 impl Transducer {
@@ -137,6 +140,7 @@ impl Transducer {
             })
             .collect();
         tokenizer_order.sort_by_key(|&i| Reverse(alphabet.symbols[i as usize].len()));
+        let cycle_nodes = input_free_cycle_nodes(&index_table, &transition_table, &alphabet);
 
         Ok(Transducer {
             header,
@@ -144,6 +148,7 @@ impl Transducer {
             index_table,
             transition_table,
             tokenizer_order,
+            cycle_nodes,
         })
     }
 
@@ -157,6 +162,12 @@ impl Transducer {
     /// of the input yields one [`Analysis`]. For a weighted transducer the
     /// results come lowest weight first, ties in traversal order, which is the
     /// order `hfst-optimized-lookup` prints them in.
+    ///
+    /// A path that comes back to a state it already stood in, at the same input
+    /// position and with the same flag state, goes no further: an input-free
+    /// cycle there could repeat without end. The results are those of the paths
+    /// without such a repeat, so a transducer with input-free cycles yields a
+    /// finite list instead of running out of stack.
     pub fn lookup(&self, input: &str) -> Result<Vec<Analysis>> {
         Ok(self.walk(input, &[]).0)
     }
@@ -197,6 +208,11 @@ impl Transducer {
             .collect()
     }
 
+    /// Whether `node` lies on a cycle of input-free transitions.
+    fn on_cycle(&self, node: u32) -> bool {
+        self.cycle_nodes.binary_search(&node).is_ok()
+    }
+
     fn walk(&self, input: &str, banned_outputs: &[u16]) -> (Vec<Analysis>, usize) {
         let (tokens, complete) = self.tokenize(input);
         let mut walk = Lookup {
@@ -207,6 +223,8 @@ impl Transducer {
             results: Vec::new(),
             max_final_pos: 0,
             banned_outputs,
+            path: Vec::new(),
+            flag_log: Vec::new(),
         };
         walk.step(0, 0, 0.0);
         if !complete {
@@ -258,6 +276,122 @@ impl Transducer {
     }
 }
 
+/// The states on a cycle of epsilon and flag transitions, read the way `Lookup`
+/// walks them, as sorted node addresses. A real analyzer can have a few (the
+/// Giella Greenlandic one loops on `0:#` in its URL lexicon); most states are on
+/// none. The header's `cyclic` flags are not trusted: real Giella files leave
+/// them unset.
+fn input_free_cycle_nodes(
+    index: &[IndexEntry],
+    trans: &[TransitionEntry],
+    alphabet: &Alphabet,
+) -> Vec<u32> {
+    // Nodes get dense ids: index-table states first, then transition-table states.
+    let id = |node: u32| -> Option<usize> {
+        if node >= TARGET_TABLE_START {
+            let t = (node - TARGET_TABLE_START) as usize;
+            (t < trans.len()).then_some(index.len() + t)
+        } else {
+            let i = node as usize;
+            (i < index.len()).then_some(i)
+        }
+    };
+    let node_at = |k: usize| -> u32 {
+        if k < index.len() {
+            k as u32
+        } else {
+            TARGET_TABLE_START + (k - index.len()) as u32
+        }
+    };
+    // Where a node's input-free transitions start; `usize::MAX` when it has none.
+    let first = |node: u32| -> usize {
+        if node >= TARGET_TABLE_START {
+            (node - TARGET_TABLE_START) as usize + 1
+        } else {
+            match index.get(node as usize + 1) {
+                Some(e) if e.input == EPSILON && e.target >= TARGET_TABLE_START => {
+                    (e.target - TARGET_TABLE_START) as usize
+                }
+                _ => usize::MAX,
+            }
+        }
+    };
+    let input_free = |j: usize| {
+        trans.get(j).filter(|tr| tr.input == EPSILON || alphabet.flag(tr.input).is_some())
+    };
+
+    // Strongly connected components by Pearce's one-array form of Tarjan's
+    // algorithm, iterative so that a long chain cannot overflow the stack.
+    // `rindex` is 0 for an unseen node, its visit number while open, and its
+    // component number (counting down from `n - 1`) once done.
+    let n = index.len() + trans.len();
+    let mut rindex = alloc::vec![0u32; n];
+    let mut visit = 1u32;
+    let mut component = (n as u32).saturating_sub(1);
+    let mut waiting: Vec<usize> = Vec::new(); // finished, but not yet in a component
+    let mut calls: Vec<(usize, usize, bool, bool)> = Vec::new(); // (id, next transition, root, self-loop)
+    let mut cyclic = Vec::new();
+    for s in 0..n {
+        if rindex[s] != 0 || input_free(first(node_at(s))).is_none() {
+            continue;
+        }
+        rindex[s] = visit;
+        visit += 1;
+        calls.push((s, first(node_at(s)), true, false));
+        while let Some(&(v, j, root, self_loop)) = calls.last() {
+            let top = calls.len() - 1;
+            if let Some(tr) = input_free(j) {
+                calls[top].1 += 1;
+                let Some(w) = id(tr.target) else { continue };
+                if w == v {
+                    calls[top].3 = true;
+                }
+                if rindex[w] == 0 {
+                    rindex[w] = visit;
+                    visit += 1;
+                    calls.push((w, first(tr.target), true, false));
+                } else if rindex[w] < rindex[v] {
+                    rindex[v] = rindex[w];
+                    calls[top].2 = false;
+                }
+                continue;
+            }
+            calls.pop();
+            if root {
+                // `v` closes a component: it and the waiting nodes visited after it.
+                let before = cyclic.len();
+                cyclic.push(node_at(v));
+                visit -= 1;
+                while let Some(&w) = waiting.last() {
+                    if rindex[v] > rindex[w] {
+                        break;
+                    }
+                    waiting.pop();
+                    rindex[w] = component;
+                    visit -= 1;
+                    cyclic.push(node_at(w));
+                }
+                rindex[v] = component;
+                component = component.saturating_sub(1);
+                if cyclic.len() - before == 1 && !self_loop {
+                    cyclic.truncate(before);
+                }
+            } else {
+                waiting.push(v);
+            }
+            if let Some(&(u, ..)) = calls.last() {
+                if rindex[v] < rindex[u] {
+                    rindex[u] = rindex[v];
+                    let parent = calls.len() - 1;
+                    calls[parent].2 = false;
+                }
+            }
+        }
+    }
+    cyclic.sort_unstable();
+    cyclic
+}
+
 /// One tokenised input symbol, plus the original text for identity/unknown
 /// symbols so it can be copied through to the output.
 #[derive(Clone)]
@@ -289,6 +423,7 @@ struct FlagState<'a> {
 }
 
 /// How to reverse one applied flag operation when the path backtracks.
+#[derive(Clone, Copy)]
 enum FlagUndo<'a> {
     /// A gating op (`@R@` / `@D@`, an already-satisfied `@U@`, or a valueless
     /// set): nothing changed.
@@ -374,11 +509,60 @@ struct Lookup<'a> {
     max_final_pos: usize,
     /// Output symbols that prune a path (error-tolerant sublexica etc.).
     banned_outputs: &'a [u16],
+    /// The nodes on the current path, for spotting input-free cycles.
+    path: Vec<Visit>,
+    /// The prior value of each flag edit in effect on the current path, oldest
+    /// first: `(feature, binding before the edit)`.
+    flag_log: Vec<(&'a str, Option<(&'a str, bool)>)>,
+}
+
+/// One node on the current path.
+struct Visit {
+    node: u32,
+    pos: usize,
+    /// Length of `Lookup::flag_log` when the node was entered.
+    flag_mark: usize,
 }
 
 impl Lookup<'_> {
-    /// Visit the state addressed by `node` with the input cursor at `pos`.
+    /// Visit the state addressed by `node` with the input cursor at `pos`,
+    /// unless the current path already stood there in the same flag state.
     fn step(&mut self, node: u32, pos: usize, weight: f32) {
+        if !self.t.on_cycle(node) {
+            return self.visit(node, pos, weight);
+        }
+        if self.revisits(node, pos) {
+            return;
+        }
+        self.path.push(Visit { node, pos, flag_mark: self.flag_log.len() });
+        self.visit(node, pos, weight);
+        self.path.pop();
+    }
+
+    /// Whether the current path already stood at `node`, at this input
+    /// position, in the flag state it has now. Going on could only repeat an
+    /// input-free cycle (each lap adding its output again, without end), so the
+    /// walk stops there. Only states on such a cycle can repeat; `step` checks
+    /// no others.
+    fn revisits(&self, node: u32, pos: usize) -> bool {
+        self.path
+            .iter()
+            .rev()
+            .take_while(|v| v.pos == pos)
+            .any(|v| v.node == node && self.flags_unchanged_since(v.flag_mark))
+    }
+
+    /// Whether the flag state equals the one before the edits from `mark` on:
+    /// every feature edited since holds the value it had before its first edit.
+    fn flags_unchanged_since(&self, mark: usize) -> bool {
+        let edits = &self.flag_log[mark..];
+        edits.iter().enumerate().all(|(i, &(feature, before))| {
+            edits[..i].iter().any(|&(f, _)| f == feature)
+                || self.flags.features.get(feature).copied() == before
+        })
+    }
+
+    fn visit(&mut self, node: u32, pos: usize, weight: f32) {
         if pos > self.max_final_pos && self.is_final(node) {
             self.max_final_pos = pos;
         }
@@ -445,7 +629,18 @@ impl Lookup<'_> {
                 // Flag symbols are erased; record nothing on the output. Edit the
                 // flag state in place and undo it when this branch returns.
                 if let Some(undo) = self.flags.apply(op) {
+                    // Between two visits of a cycle state every edit lands on a cycle state.
+                    let logged = match undo {
+                        FlagUndo::Restore(feature, before) if self.t.on_cycle(target) => {
+                            self.flag_log.push((feature, before));
+                            true
+                        }
+                        _ => false,
+                    };
                     self.step(target, pos, weight + w);
+                    if logged {
+                        self.flag_log.pop();
+                    }
                     self.flags.undo(undo);
                 }
             } else {

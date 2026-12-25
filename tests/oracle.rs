@@ -199,3 +199,21 @@ fn greenlandic_generator_oracle() {
     };
     check(transducer, manifest().join("oracle/cases_gen.tsv"), "greenlandic-gen");
 }
+
+/// The analyzer's URL lexicon has `0:#` self-loops, which used to overflow the
+/// stack on input such as `www.knr.gl/`. No oracle here: the reference prints
+/// `#` without end.
+#[test]
+fn greenlandic_url_cycles_terminate() {
+    let Some(path) = kal("analyser-gt-desc.hfstol").filter(|p| p.exists()) else {
+        eprintln!("skip greenlandic-url: no transducer found (set HFSTOL_KAL_DIR)");
+        return;
+    };
+    let t = Transducer::from_path(&path).expect("load analyzer");
+    for word in ["www.knr.gl/", "knr.gl/nyheder", "00.ac/"] {
+        let outputs: Vec<String> = t.lookup(word).unwrap().into_iter().map(|a| a.output).collect();
+        assert!(!outputs.is_empty(), "{word:?} has no analyses");
+        let echoes = |o: &String| o.replace('#', "").starts_with(word);
+        assert!(outputs.iter().all(echoes), "{word:?}: {outputs:?}");
+    }
+}
